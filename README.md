@@ -2,7 +2,7 @@
 
 An early Android companion for [BaaRai/ARTEX](https://github.com/BaaRai/ARTEX), targeting v0.7.0 (commit `22ae88afabf66e47e73644a0528d8b427c4c80b8`). It uses a Rust network core and Kotlin Android UI. ARTEX remains responsible for execution, scope, and approvals. This project is independent of upstream.
 
-The initial client supports login, task creation, listing and pause/resume, pending approval decisions, findings, and linked traffic previews. It does not run scans on the device. It requires a publicly trusted HTTPS certificate; credentials and bearer token are held in memory, so sign in again after the process is destroyed. Do not expose an ARTEX server directly to an untrusted network without appropriate access controls.
+The initial client supports login, task listing and pause/resume, pending approval decisions, findings, and linked traffic previews. It does not run scans on the device or create tasks. ARTEX can start a task immediately upon creation, so create and configure tasks in the server interface. It requires a publicly trusted HTTPS certificate; credentials and bearer token are held in memory, so sign in again after the process is destroyed. Do not expose an ARTEX server directly to an untrusted network without appropriate access controls.
 
 ## Build
 

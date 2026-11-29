@@ -23,9 +23,16 @@ class MainActivity : Activity() {
     private lateinit var status: TextView
     private var base = ""
     private var token = ""
-    private var generation = 0
+    @Volatile private var generation = 0
+    private var inFlight = false
+    private var backAction: (() -> Unit)? = null
 
     override fun onCreate(state: Bundle?) { super.onCreate(state); loginScreen() }
+    @Deprecated("Deprecated in Android")
+    override fun onBackPressed() {
+        if (inFlight) { status.text = "Please wait for the current request"; return }
+        backAction?.invoke() ?: super.onBackPressed()
+    }
     override fun onDestroy() { generation++; token = ""; executor.shutdownNow(); super.onDestroy() }
     private fun layout(title: String) {
         root = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(24, 24, 24, 24) }
@@ -38,8 +45,8 @@ class MainActivity : Activity() {
     private fun button(label: String, action: () -> Unit) { content.addView(Button(this).apply { text = label; setOnClickListener { action() } }) }
     private fun line(text: String) { content.addView(TextView(this).apply { this.text = text; textSize = 16f; setPadding(0, 12, 0, 12); setTextIsSelectable(true) }) }
     private fun loginScreen() {
-        generation++; token = ""; layout("Connect to ARTEX")
-        val url = EditText(this).apply { hint = "HTTPS server origin (e.g. https://host:8787)"; inputType = InputType.TYPE_TEXT_VARIATION_URI }; content.addView(url)
+        generation++; inFlight = false; token = ""; backAction = null; layout("Connect to ARTEX")
+        val url = EditText(this).apply { hint = "HTTPS server origin (e.g. https://host:8787)"; inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_URI }; content.addView(url)
         val password = EditText(this).apply { hint = "ARTEX password"; inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_PASSWORD }; content.addView(password)
         button("Sign in") {
             base = url.text.toString().trim()
@@ -50,27 +57,38 @@ class MainActivity : Activity() {
         line("Use HTTPS with a publicly trusted certificate. Credentials and the session token are kept in memory only.")
     }
     private fun call(path: String, body: String = "", done: (JSONObject) -> Unit) {
+        // A second tap must not queue another mutation while the first is pending.
+        if (inFlight) return
+        inFlight = true
         val current = generation; val server = base; val session = token
+        val buttons = (0 until content.childCount).mapNotNull { content.getChildAt(it) as? Button }
+        buttons.forEach { it.isEnabled = false }
         status.text = "Loading…"
         executor.execute {
+            // Navigation or activity destruction may have invalidated a queued request.
+            if (current != generation) return@execute
             val result = try { JSONObject(NativeApi.request(server, session, path, body)) } catch (_: Exception) { JSONObject().put("error", "Invalid response") }
             runOnUiThread {
                 if (isFinishing || isDestroyed || current != generation) return@runOnUiThread
-                if (result.has("error")) status.text = result.optString("error")
+                inFlight = false
+                buttons.forEach { it.isEnabled = true }
+                if (result.has("error")) status.text = result.optString("error") + if (body.isNotEmpty() && session.isNotEmpty()) "\nThe outcome may be unknown; refresh server state before retrying." else ""
                 else { status.text = ""; try { done(result.getJSONObject("data")) } catch (_: Exception) { status.text = "Unexpected server response" } }
             }
         }
     }
     private fun home() {
-        generation++; layout("ARTEX Mobile")
+        generation++; inFlight = false; backAction = { loginScreen() }; layout("ARTEX Mobile")
         button("Tasks") { tasks() }; button("Pending approvals") { approvals() }; button("Findings") { findings() }
         button("Sign out") { loginScreen() }
         call("/api/health") { data -> status.text = "Server version: ${data.optString("version", "unknown")}. Baseline: v0.7.0." }
     }
-    private fun screen(title: String) { generation++; layout(title); button("Back") { home() } }
+    private fun screen(title: String, back: () -> Unit = { home() }) {
+        generation++; inFlight = false; backAction = back; layout(title); button("Back", back)
+    }
     private fun encoded(s: String) = URLEncoder.encode(s, "UTF-8").replace("+", "%20")
     private fun tasks() {
-        screen("Tasks"); button("Refresh") { tasks() }; button("Create task") { createTask() }
+        screen("Tasks"); button("Refresh") { tasks() }
         call("/api/tasks") { data ->
             val list = data.optJSONArray("tasks") ?: JSONArray()
             if (list.length() == 0) line("No tasks")
@@ -82,16 +100,6 @@ class MainActivity : Activity() {
             }
         }
     }
-    private fun createTask() {
-        screen("Create task")
-        val name = EditText(this).apply { hint = "Name (optional)" }; content.addView(name)
-        val description = EditText(this).apply { hint = "Description" }; content.addView(description)
-        val goal = EditText(this).apply { hint = "Goal" }; content.addView(goal)
-        button("Create") {
-            val body = JSONObject().put("name", name.text.toString()).put("description", description.text.toString()).put("goal", goal.text.toString())
-            confirm("Create this task on the server?") { call("/api/tasks", body.toString()) { tasks() } }
-        }
-    }
     private fun control(id: String, action: String) { call("/api/tasks/${encoded(id)}/control", JSONObject().put("action", action).toString()) { tasks() } }
     private fun approvals() {
         screen("Pending approvals"); button("Refresh") { approvals() }
@@ -100,7 +108,7 @@ class MainActivity : Activity() {
             if (list.length() == 0) line("No pending approvals")
             for (i in 0 until list.length()) {
                 val item = list.getJSONObject(i); val id = item.getLong("id")
-                line("${item.optString("tool_name")} · ${item.optString("agent_name")}\n${item.optString("reason")}\n${item.optJSONObject("tool_input")?.toString(2) ?: ""}")
+                line("Task: ${item.optString("task_id", "unknown")}\n${item.optString("tool_name")} · ${item.optString("agent_name")}\nRisk: ${item.optJSONObject("risk")?.toString() ?: "not provided"}\n${item.optString("reason")}\n${item.optJSONObject("tool_input")?.toString(2) ?: ""}")
                 for (decision in listOf("allowed", "denied")) button("$decision #$id") {
                     confirm("Confirm $decision for request #$id?") { call("/api/intercept/pending/$id/decide", JSONObject().put("decision", decision).toString()) { approvals() } }
                 }
@@ -120,11 +128,11 @@ class MainActivity : Activity() {
         }
     }
     private fun finding(id: String) {
-        screen("Finding $id")
+        screen("Finding $id") { findings() }
         call("/api/exploration/findings/${encoded(id)}") { data -> line(data.toString(2)); button("Traffic evidence") { traffic(id) } }
     }
     private fun traffic(id: String) {
-        screen("Traffic evidence")
+        screen("Traffic evidence") { finding(id) }
         call("/api/exploration/findings/${encoded(id)}/traffic") { data ->
             val bindings = data.optJSONArray("bindings") ?: JSONArray()
             if (bindings.length() == 0) line("No linked traffic evidence")
@@ -136,7 +144,7 @@ class MainActivity : Activity() {
         }
     }
     private fun trafficDetail(id: String, binding: String) {
-        screen("Traffic detail")
+        screen("Traffic detail") { traffic(id) }
         call("/api/exploration/findings/${encoded(id)}/traffic/${encoded(binding)}") { data -> line(data.toString(2)) }
     }
     private fun confirm(message: String, action: () -> Unit) { AlertDialog.Builder(this).setMessage(message).setNegativeButton("Cancel", null).setPositiveButton("Confirm") { _, _ -> action() }.show() }

@@ -1,0 +1,29 @@
+name: Android CI
+on:
+  push:
+  pull_request:
+permissions:
+  contents: read
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+      - uses: android-actions/setup-android@v3
+      - name: Install Android components
+        run: sdkmanager 'platforms;android-35' 'build-tools;35.0.0' 'ndk;27.2.12479018'
+      - name: Install Rust targets
+        run: rustup target add aarch64-linux-android x86_64-linux-android
+      - name: Test Rust core
+        run: cargo test --locked --manifest-path core/Cargo.toml
+      - name: Build debug APK
+        run: ./build-android.sh
+      - uses: actions/upload-artifact@v4
+        with:
+          name: artex-android-debug
+          path: app/build/outputs/apk/debug/app-debug.apk
