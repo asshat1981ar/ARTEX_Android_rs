@@ -23,6 +23,8 @@ jobs:
         run: rustup target add aarch64-linux-android x86_64-linux-android
       - name: Test Rust core
         run: cargo test --locked --manifest-path core/Cargo.toml
+      - name: Test Android pagination
+        run: ./gradlew testDebugUnitTest
       - name: Build debug APK
         run: ./build-android.sh
       - uses: actions/upload-artifact@v4

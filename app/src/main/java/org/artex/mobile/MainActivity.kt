@@ -118,21 +118,18 @@ class MainActivity : Activity() {
     private fun findings(page: Int = 1) {
         screen("Findings"); button("Refresh") { findings(page) }
         call("/api/exploration/findings?page=$page&limit=20") { data ->
-            // Fail visibly on incompatible responses rather than treating them as an empty list.
-            val list = data.getJSONArray("items")
-            val total = data.getLong("total")
-            val currentPage = data.getInt("page")
-            val pageSize = data.getInt("page_size")
-            require(total >= 0 && currentPage == page && pageSize > 0 && list.length() <= pageSize)
-            line("Page $currentPage · $total findings")
-            if (list.length() == 0) line(if (page == 1) "No findings" else "No findings on this page. The list may have changed; go to the previous page.")
-            for (i in 0 until list.length()) {
-                val item = list.getJSONObject(i); val id = item.optString("finding_id")
+            val findingsPage = FindingsPage.parse(data, page)
+            line("Page $page · ${findingsPage.total} findings")
+            findingsPage.previous?.let { previous -> button("Previous page") { findings(previous) } }
+            findingsPage.next?.let { next -> button("Next page") { findings(next) } }
+            if (findingsPage.items.isEmpty()) {
+                line(if (page == 1) "No findings" else "No findings on this page. The list may have changed.")
+            }
+            for (item in findingsPage.items) {
+                val id = item.optString("finding_id")
                 line("${item.optString("name").ifBlank { item.optString("vulnclass") }} · ${item.optString("severity")}\n${item.optString("summary")}")
                 if (id.isNotBlank() && id != "null") button("View finding $id") { finding(id, page) }
             }
-            if (page > 1) button("Previous page") { findings(page - 1) }
-            if (currentPage.toLong() * pageSize < total) button("Next page") { findings(page + 1) }
         }
     }
     private fun finding(id: String, page: Int) {
