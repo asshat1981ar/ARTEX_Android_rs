@@ -115,36 +115,44 @@ class MainActivity : Activity() {
             }
         }
     }
-    private fun findings() {
-        screen("Findings"); button("Refresh") { findings() }
-        call("/api/exploration/findings") { data ->
-            val list = data.optJSONArray("items") ?: data.optJSONArray("findings") ?: JSONArray()
-            if (list.length() == 0) line("No findings in this response")
+    private fun findings(page: Int = 1) {
+        screen("Findings"); button("Refresh") { findings(page) }
+        call("/api/exploration/findings?page=$page&limit=20") { data ->
+            // Fail visibly on incompatible responses rather than treating them as an empty list.
+            val list = data.getJSONArray("items")
+            val total = data.getLong("total")
+            val currentPage = data.getInt("page")
+            val pageSize = data.getInt("page_size")
+            require(total >= 0 && currentPage == page && pageSize > 0 && list.length() <= pageSize)
+            line("Page $currentPage · $total findings")
+            if (list.length() == 0) line(if (page == 1) "No findings" else "No findings on this page. The list may have changed; go to the previous page.")
             for (i in 0 until list.length()) {
                 val item = list.getJSONObject(i); val id = item.optString("finding_id")
                 line("${item.optString("name").ifBlank { item.optString("vulnclass") }} · ${item.optString("severity")}\n${item.optString("summary")}")
-                if (id.isNotBlank()) button("View finding $id") { finding(id) }
+                if (id.isNotBlank() && id != "null") button("View finding $id") { finding(id, page) }
             }
+            if (page > 1) button("Previous page") { findings(page - 1) }
+            if (currentPage.toLong() * pageSize < total) button("Next page") { findings(page + 1) }
         }
     }
-    private fun finding(id: String) {
-        screen("Finding $id") { findings() }
-        call("/api/exploration/findings/${encoded(id)}") { data -> line(data.toString(2)); button("Traffic evidence") { traffic(id) } }
+    private fun finding(id: String, page: Int) {
+        screen("Finding $id") { findings(page) }
+        call("/api/exploration/findings/${encoded(id)}") { data -> line(data.toString(2)); button("Traffic evidence") { traffic(id, page) } }
     }
-    private fun traffic(id: String) {
-        screen("Traffic evidence") { finding(id) }
+    private fun traffic(id: String, page: Int) {
+        screen("Traffic evidence") { finding(id, page) }
         call("/api/exploration/findings/${encoded(id)}/traffic") { data ->
             val bindings = data.optJSONArray("bindings") ?: JSONArray()
             if (bindings.length() == 0) line("No linked traffic evidence")
             for (i in 0 until bindings.length()) {
                 val binding = bindings.getJSONObject(i); val bindingId = binding.getString("id")
                 line(binding.toString(2))
-                button("View request and response") { trafficDetail(id, bindingId) }
+                button("View request and response") { trafficDetail(id, bindingId, page) }
             }
         }
     }
-    private fun trafficDetail(id: String, binding: String) {
-        screen("Traffic detail") { traffic(id) }
+    private fun trafficDetail(id: String, binding: String, page: Int) {
+        screen("Traffic detail") { traffic(id, page) }
         call("/api/exploration/findings/${encoded(id)}/traffic/${encoded(binding)}") { data -> line(data.toString(2)) }
     }
     private fun confirm(message: String, action: () -> Unit) { AlertDialog.Builder(this).setMessage(message).setNegativeButton("Cancel", null).setPositiveButton("Confirm") { _, _ -> action() }.show() }
