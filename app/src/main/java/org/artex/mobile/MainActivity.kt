@@ -17,6 +17,9 @@ object NativeApi {
 }
 
 class MainActivity : Activity() {
+    internal var request: (String, String, String, String) -> String = { base, token, path, body ->
+        NativeApi.request(base, token, path, body)
+    }
     private val executor = Executors.newSingleThreadExecutor()
     private lateinit var root: LinearLayout
     private lateinit var content: LinearLayout
@@ -61,13 +64,14 @@ class MainActivity : Activity() {
         if (inFlight) return
         inFlight = true
         val current = generation; val server = base; val session = token
+        val send = request
         val buttons = (0 until content.childCount).mapNotNull { content.getChildAt(it) as? Button }
         buttons.forEach { it.isEnabled = false }
         status.text = "Loading…"
         executor.execute {
             // Navigation or activity destruction may have invalidated a queued request.
             if (current != generation) return@execute
-            val result = try { JSONObject(NativeApi.request(server, session, path, body)) } catch (_: Exception) { JSONObject().put("error", "Invalid response") }
+            val result = try { JSONObject(send(server, session, path, body)) } catch (_: Exception) { JSONObject().put("error", "Invalid response") }
             runOnUiThread {
                 if (isFinishing || isDestroyed || current != generation) return@runOnUiThread
                 inFlight = false
