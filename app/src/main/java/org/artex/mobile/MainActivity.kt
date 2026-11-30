@@ -17,6 +17,9 @@ object NativeApi {
 }
 
 class MainActivity : Activity() {
+    internal var request: (String, String, String, String) -> String = { base, token, path, body ->
+        NativeApi.request(base, token, path, body)
+    }
     private val executor = Executors.newSingleThreadExecutor()
     private lateinit var root: LinearLayout
     private lateinit var content: LinearLayout
@@ -61,13 +64,14 @@ class MainActivity : Activity() {
         if (inFlight) return
         inFlight = true
         val current = generation; val server = base; val session = token
+        val send = request
         val buttons = (0 until content.childCount).mapNotNull { content.getChildAt(it) as? Button }
         buttons.forEach { it.isEnabled = false }
         status.text = "Loading…"
         executor.execute {
             // Navigation or activity destruction may have invalidated a queued request.
             if (current != generation) return@execute
-            val result = try { JSONObject(NativeApi.request(server, session, path, body)) } catch (_: Exception) { JSONObject().put("error", "Invalid response") }
+            val result = try { JSONObject(send(server, session, path, body)) } catch (_: Exception) { JSONObject().put("error", "Invalid response") }
             runOnUiThread {
                 if (isFinishing || isDestroyed || current != generation) return@runOnUiThread
                 inFlight = false
@@ -115,36 +119,41 @@ class MainActivity : Activity() {
             }
         }
     }
-    private fun findings() {
-        screen("Findings"); button("Refresh") { findings() }
-        call("/api/exploration/findings") { data ->
-            val list = data.optJSONArray("items") ?: data.optJSONArray("findings") ?: JSONArray()
-            if (list.length() == 0) line("No findings in this response")
-            for (i in 0 until list.length()) {
-                val item = list.getJSONObject(i); val id = item.optString("finding_id")
+    private fun findings(page: Int = 1) {
+        screen("Findings"); button("Refresh") { findings(page) }
+        call("/api/exploration/findings?page=$page&limit=20") { data ->
+            val findingsPage = FindingsPage.parse(data, page)
+            line("Page $page · ${findingsPage.total} findings")
+            findingsPage.previous?.let { previous -> button("Previous page") { findings(previous) } }
+            findingsPage.next?.let { next -> button("Next page") { findings(next) } }
+            if (findingsPage.items.isEmpty()) {
+                line(if (page == 1) "No findings" else "No findings on this page. The list may have changed.")
+            }
+            for (item in findingsPage.items) {
+                val id = item.optString("finding_id")
                 line("${item.optString("name").ifBlank { item.optString("vulnclass") }} · ${item.optString("severity")}\n${item.optString("summary")}")
-                if (id.isNotBlank()) button("View finding $id") { finding(id) }
+                if (id.isNotBlank() && id != "null") button("View finding $id") { finding(id, page) }
             }
         }
     }
-    private fun finding(id: String) {
-        screen("Finding $id") { findings() }
-        call("/api/exploration/findings/${encoded(id)}") { data -> line(data.toString(2)); button("Traffic evidence") { traffic(id) } }
+    private fun finding(id: String, page: Int) {
+        screen("Finding $id") { findings(page) }
+        call("/api/exploration/findings/${encoded(id)}") { data -> line(data.toString(2)); button("Traffic evidence") { traffic(id, page) } }
     }
-    private fun traffic(id: String) {
-        screen("Traffic evidence") { finding(id) }
+    private fun traffic(id: String, page: Int) {
+        screen("Traffic evidence") { finding(id, page) }
         call("/api/exploration/findings/${encoded(id)}/traffic") { data ->
             val bindings = data.optJSONArray("bindings") ?: JSONArray()
             if (bindings.length() == 0) line("No linked traffic evidence")
             for (i in 0 until bindings.length()) {
                 val binding = bindings.getJSONObject(i); val bindingId = binding.getString("id")
                 line(binding.toString(2))
-                button("View request and response") { trafficDetail(id, bindingId) }
+                button("View request and response") { trafficDetail(id, bindingId, page) }
             }
         }
     }
-    private fun trafficDetail(id: String, binding: String) {
-        screen("Traffic detail") { traffic(id) }
+    private fun trafficDetail(id: String, binding: String, page: Int) {
+        screen("Traffic detail") { traffic(id, page) }
         call("/api/exploration/findings/${encoded(id)}/traffic/${encoded(binding)}") { data -> line(data.toString(2)) }
     }
     private fun confirm(message: String, action: () -> Unit) { AlertDialog.Builder(this).setMessage(message).setNegativeButton("Cancel", null).setPositiveButton("Confirm") { _, _ -> action() }.show() }
